@@ -20,6 +20,10 @@ export const ACTIVITY_LABELS = {
     running: "Generating response…",
     done: "Generated response",
   },
+  // The running step's label while the backend writes a long response's summary.
+  summarizing: "Summarizing response…",
+  // View details, while the backend still draws the turn's overview.
+  overview: "Preparing overview…",
 
   // Trace disclosure header, rendered as `${thoughtPrefix} ${n}${thoughtSuffix}`.
   thoughtPrefix: "Thought for",
@@ -57,8 +61,59 @@ export const ACTIVITY_LABELS = {
       running: "Reading document…",
       done: "Read document",
     },
+    ls: {
+      running: "Listing files…",
+      done: "Listed files",
+    },
+    glob: {
+      running: "Finding files…",
+      done: "Found files",
+    },
+    grep: {
+      running: "Searching files…",
+      done: "Searched files",
+    },
   } as Record<string, { running: string; done: string }>,
+
+  // The file tools on the agents' shared context, the /context/ folder (the only
+  // place they write): keyed by what the call does there.
+  context: {
+    write: { running: "Saving to context…", done: "Saved to context" },
+    read: { running: "Reading context…", done: "Read context" },
+    list: { running: "Checking context…", done: "Checked context" },
+    search: { running: "Searching context…", done: "Searched context" },
+  },
 } as const;
+
+// The agents' shared context: a folder the backend's file tools write to, and
+// only there.
+const CONTEXT_FOLDER = "/context";
+
+const CONTEXT_TOOLS: Record<string, keyof typeof ACTIVITY_LABELS.context> = {
+  write_file: "write",
+  edit_file: "write",
+  read_file: "read",
+  ls: "list",
+  glob: "list",
+  grep: "search",
+};
+
+// The context label for a file tool call on /context/, else null. Writes go
+// nowhere else, so every write is one; a read, listing or search is one when its
+// path is in the folder.
+function contextActivity(
+  name: string,
+  args: Record<string, unknown> | undefined,
+): { running: string; done: string } | null {
+  const kind = CONTEXT_TOOLS[name];
+  if (!kind) return null;
+  if (kind === "write") return ACTIVITY_LABELS.context.write;
+  const path = args?.file_path ?? args?.path;
+  const inContext =
+    typeof path === "string" &&
+    (path === CONTEXT_FOLDER || path.startsWith(`${CONTEXT_FOLDER}/`));
+  return inContext ? ACTIVITY_LABELS.context[kind] : null;
+}
 
 // Common acronyms that should stay fully uppercased in humanized labels.
 const ACRONYMS: Record<string, string> = {
@@ -94,6 +149,7 @@ function humanize(name: string): string {
 // Resolve the activity labels for ANY tool call so every tool the agent invokes
 // is shown to the user:
 //   • `task` calls → the mapped subagent label, else a generic "Delegating to X".
+//   • file tools on the shared context (/context/) → the context labels.
 //   • other tools  → the mapped tool label, else a generic "Using X".
 // Returns null only when the tool call has no name.
 export function resolveToolActivity(
@@ -120,6 +176,7 @@ export function resolveToolActivity(
   }
 
   return (
+    contextActivity(name, toolCall?.args) ??
     ACTIVITY_LABELS.tools[name] ?? {
       running: `Using ${humanize(name)}…`,
       done: `Used ${humanize(name)}`,

@@ -258,11 +258,101 @@
   background-color: var(--cite);
 }
 
+/* The overview's system map draws itself once, when it first shows: each stop
+   rises in turn, the wire to the next draws behind it (a dashed wire between
+   systems fades in), the error comes last and the stop where it broke rings
+   twice. --i is the stop's place on the path, --n the number of stops. */
+@keyframes map-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes map-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes map-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes map-ring {
+  from {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.06);
+  }
+}
+
+.map-region {
+  animation: map-fade 0.4s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.map-stop {
+  animation: map-in 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: calc(var(--i, 0) * 0.28s + 0.1s);
+}
+
+.map-wire {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: map-draw 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation-delay: calc(var(--i, 0) * 0.28s + 0.3s);
+}
+
+.map-wire-cross {
+  animation: map-fade 0.3s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: calc(var(--i, 0) * 0.28s + 0.3s);
+}
+
+.map-callout {
+  animation: map-in 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: calc(var(--n, 0) * 0.28s + 0.1s);
+}
+
+.map-fail::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border: 2px solid var(--destructive-ink);
+  border-radius: inherit;
+  opacity: 0;
+  pointer-events: none;
+  animation: map-ring 1.2s cubic-bezier(0.16, 1, 0.3, 1) 2;
+  animation-delay: calc(var(--n, 0) * 0.28s + 0.3s);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .message-animate,
   .live-dot,
   .step-in,
-  .slide-card {
+  .slide-card,
+  .map-region,
+  .map-stop,
+  .map-wire,
+  .map-wire-cross,
+  .map-callout,
+  .map-fail::after {
     animation: none;
+  }
+
+  .map-wire {
+    stroke-dasharray: none;
+    stroke-dashoffset: 0;
   }
 }

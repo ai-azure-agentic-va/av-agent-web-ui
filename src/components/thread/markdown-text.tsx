@@ -97,6 +97,11 @@ const LocalTime: FC<{ dateTime?: string; children?: ReactNode }> = ({
 // A citation marker is the literal "[n]" that linkifyCitations turns into a link.
 const CITATION_RE = /^\[(\d+)\]$/;
 
+// A link in reading text: black, with a citation-red underline that thickens on
+// hover. Shared with the turn overview's links.
+export const LINK_CLASS =
+  "text-foreground decoration-cite/60 hover:decoration-cite focus-visible:ring-ring rounded-[2px] font-normal underline decoration-1 underline-offset-4 transition-colors outline-none hover:decoration-2 focus-visible:ring-2";
+
 function textOf(node: ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
   if (Array.isArray(node)) return node.map(textOf).join("");
@@ -206,10 +211,7 @@ const defaultComponents: any = {
       <a
         target="_blank"
         rel="noopener noreferrer"
-        className={cn(
-          "text-foreground decoration-cite/60 hover:decoration-cite focus-visible:ring-ring rounded-[2px] font-normal underline decoration-1 underline-offset-4 transition-colors outline-none hover:decoration-2 focus-visible:ring-2",
-          className,
-        )}
+        className={cn(LINK_CLASS, className)}
         {...props}
       >
         {children}

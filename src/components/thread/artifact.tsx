@@ -36,6 +36,7 @@ const ArtifactSlot = (props: {
 }) => {
   const context = useContext(ArtifactSlotContext);
 
+  const [, ctxSetOpen] = context.open;
   const [ctxMounted, ctxSetMounted] = context.mounted;
   const [content] = context.content;
   const [title] = context.title;
@@ -48,6 +49,13 @@ const ArtifactSlot = (props: {
       ctxSetMounted((open) => (open === props.id ? null : open));
     }
   }, [isEmpty, ctxSetMounted, props.id]);
+
+  // The panel closes with the message that opened it (a thread or branch
+  // switch, a regenerate), rather than staying open and empty.
+  useEffect(
+    () => () => ctxSetOpen((open) => (open === props.id ? null : open)),
+    [ctxSetOpen, props.id],
+  );
 
   if (!isMounted) return null;
   return (
@@ -167,7 +175,7 @@ export function useArtifact() {
 }
 
 /**
- * General hook for detecting if any artifact is open.
+ * General hook for detecting if any artifact is open, and which one.
  */
 export function useArtifactOpen() {
   const context = useContext(ArtifactSlotContext);
@@ -176,5 +184,5 @@ export function useArtifactOpen() {
   const open = ctxOpen !== null;
   const onClose = useCallback(() => setCtxOpen(null), [setCtxOpen]);
 
-  return [open, onClose] as const;
+  return [open, onClose, ctxOpen] as const;
 }

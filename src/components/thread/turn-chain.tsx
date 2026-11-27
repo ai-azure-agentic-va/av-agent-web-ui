@@ -108,12 +108,15 @@ function StepRow({
   last,
   tail,
   showDetail,
+  children,
 }: {
   step: ThinkingStep;
   live: boolean;
   last: boolean;
   tail: Tail;
   showDetail: boolean;
+  // Shown under the step even when tool details are hidden (the live answer).
+  children?: ReactNode;
 }) {
   const clock = useContext(LiveClockContext);
   const isDone = step.endedAt !== undefined;
@@ -215,6 +218,7 @@ function StepRow({
           tool={tool}
         />
       )}
+      {children && <div className="mt-1.5 min-w-0">{children}</div>}
     </li>
   );
 }
@@ -231,30 +235,34 @@ function stepCount(n: number): ReactNode {
  * as a bead on it.
  *
  * While the agent works the chain is open and grows step by step, the current
- * step a pulsing red bead with its own clock, the rail left open below it. The
- * moment the answer starts, it folds into a single 36px row so the answer
- * copy never moves; the user can reopen it at any time.
+ * step a pulsing red bead with its own clock, the rail left open below it; the
+ * answer is not shown while it is written ("Generating response…" and its clock
+ * stand for it). When the turn settles it folds into a single 36px row above
+ * the answer; the user can reopen it at any time.
  */
 export function TurnChain({
   steps,
   live = false,
   answerStarted,
+  answer,
   expanded,
   onToggle,
   showDetail,
 }: {
   steps: ThinkingStep[];
   live?: boolean;
+  // The answer has started below the chain.
   answerStarted: boolean;
-  // null = automatic: open while working, folded once the answer starts.
+  // The live answer, written under the last step ("Generating response…").
+  answer?: ReactNode;
+  // null = automatic: open while working, folded once the answer is below it.
   expanded: boolean | null;
   onToggle?: () => void;
   showDetail: boolean;
 }) {
   const panelId = useId();
   const clock = useContext(LiveClockContext);
-  // The turn's running clock stays on the folded header while the answer is
-  // written, like an on-air counter.
+  // The turn's running clock rides on the live header, like an on-air counter.
   const turnElapsed = useElapsed(live ? clock.startedAt : null);
   if (!steps.length) return null;
 
@@ -359,7 +367,9 @@ export function TurnChain({
               last={i === steps.length - 1}
               tail={tail}
               showDetail={showDetail}
-            />
+            >
+              {i === steps.length - 1 && answer}
+            </StepRow>
           ))}
         </ol>
       )}
@@ -373,6 +383,23 @@ export function TurnChain({
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * A quiet live line under a finished answer while the turn still runs (its
+ * summary being written): the running step's red bead, so the turn never looks
+ * frozen in the seconds when nothing else on screen moves.
+ */
+export function PendingLine({ label }: { label: string }) {
+  return (
+    <p
+      role="status"
+      className="text-muted-foreground mt-3 flex items-center gap-3 text-sm"
+    >
+      <Node state="live" />
+      {label}
+    </p>
   );
 }
 

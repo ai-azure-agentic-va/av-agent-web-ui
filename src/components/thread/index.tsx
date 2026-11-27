@@ -58,7 +58,8 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "../ui/tooltip";
-import { useArtifactOpen, ArtifactContent, ArtifactTitle } from "./artifact";
+import { useArtifactOpen } from "./artifact";
+import { SidePanel } from "./side-panel";
 import { LiveClockContext, TURN_GUTTER } from "./turn-chain";
 import {
   PromptLibraryButton,
@@ -396,8 +397,8 @@ const AssistantTurn = memo(function AssistantTurn({
         handleRegenerate={handleRegenerate}
       />
       {followUps.length > 0 && (
-        // The pills belong to the answer above: 12px under its toolbar, not
-        // the 24px that separates messages.
+        // The pills belong to the answer above: 12px under its credit strap
+        // (or toolbar), not the 24px that separates messages.
         <div className={cn("-mt-3 flex flex-col gap-2 pb-1", TURN_GUTTER)}>
           <p className="text-muted-foreground text-[13px] font-medium">
             Want to explore further?
@@ -425,7 +426,7 @@ const AssistantTurn = memo(function AssistantTurn({
 });
 
 export function Thread() {
-  // Only the setter is used now (to reset on thread switch). The artifact
+  // The side panel an answer's "View details" opens; closed on a thread switch.
   const [artifactOpen, closeArtifact] = useArtifactOpen();
 
   const [threadId, _setThreadId] = useQueryState("threadId");
@@ -715,17 +716,17 @@ export function Thread() {
         </div>
 
         {/* Main Content */}
-        <div
-          className={cn(
-            "grid w-full grid-cols-[1fr_0fr] transition-all duration-500",
-            artifactOpen && "grid-cols-[3fr_2fr]",
-          )}
-        >
+        {/* The chat and, when open, the details panel beside it. Below lg the
+          open panel takes the full width; its X goes back to the chat. */}
+        <div className="flex w-full">
           <motion.div
             className={cn(
               "relative flex min-w-0 flex-1 flex-col overflow-hidden",
               !chatStarted && "grid-rows-[1fr]",
             )}
+            // Below lg the open panel leaves the chat no width: keep it out of
+            // the tab order and the accessibility tree until the panel closes.
+            inert={artifactOpen && isLargeScreen === false}
             layout={isLargeScreen}
             animate={{
               marginLeft: chatHistoryOpen ? (isLargeScreen ? 280 : 0) : 0,
@@ -1117,32 +1118,7 @@ export function Thread() {
             )}
           </motion.div>
 
-          {/* Artifact Panel. Its grid column collapses to zero when closed, so it
-            also leaves the tab order and drops its edge border. */}
-          <div
-            className={cn(
-              "border-border bg-card relative flex flex-col",
-              artifactOpen && "border-l",
-            )}
-            inert={!artifactOpen}
-          >
-            <div className="absolute inset-0 flex min-w-[30vw] flex-col">
-              <div className="border-border flex items-center justify-between border-b px-4 py-3">
-                <ArtifactTitle className="truncate text-sm font-medium" />
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-8 w-8"
-                  aria-label="Close panel"
-                  title="Close panel"
-                  onClick={closeArtifact}
-                >
-                  <XIcon className="h-4 w-4" />
-                </Button>
-              </div>
-              <ArtifactContent className="relative flex-grow" />
-            </div>
-          </div>
+          <SidePanel wide={isLargeScreen} />
         </div>
       </div>
     </LiveClockContext.Provider>

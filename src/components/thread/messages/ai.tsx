@@ -17,11 +17,21 @@ import { isAgentInboxInterruptSchema } from "@/lib/agent-inbox-interrupt";
 import { ThreadView } from "../agent-inbox";
 import { GenericInterruptView } from "./generic-interrupt";
 import { useArtifact } from "../artifact";
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import {
+  ReactNode,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+import { PanelRightOpen } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { MessageFeedback } from "@/components/thread/feedback";
 import { DebugSection } from "./debug-section";
 import { ACTIVITY_LABELS } from "@/lib/activity-labels";
-import { TurnChain, TURN_GUTTER } from "../turn-chain";
+import { PendingLine, TurnChain, TURN_GUTTER } from "../turn-chain";
+import { TurnOverview } from "../turn-overview";
+import { useTurnOverview } from "@/lib/turn-overview";
 import { AgentMark } from "../speaker";
 import { cn } from "@/lib/utils";
 import { APP_NAME } from "@/lib/app-config";
@@ -151,13 +161,27 @@ export function AssistantMessage({
   const debug = message?.id ? thread.debugMap?.[message.id] : undefined;
 
   // Host the LIVE activity disclosure on the current turn's last AI message, so
-  // it sits on top of the streaming answer in the same slot the settled "Thought
-  // for Ns" disclosure will occupy — no position jump when the run finishes.
+  // it holds the streaming answer in the same slot the settled "Thought for
+  // Ns" disclosure will occupy — no position jump when the run finishes.
   // The last-AI-id scan is hoisted to the provider (thread.liveHostAiId).
   const showLiveThought =
     thread.isLoading &&
     message?.id === thread.liveHostAiId &&
     thread.thinkingSteps.length > 0;
+  // The answer is in and its summary is being written: the run's last seconds.
+  const summarizing =
+    thread.summarizing && thread.isLoading && message?.id === thread.liveHostAiId;
+  // Then the running step says so ("Summarizing response…"), its clock
+  // running on: one bead and one label, never a second bead under it.
+  const liveSteps = useMemo(() => {
+    const steps = thread.thinkingSteps;
+    let at = steps.length - 1;
+    while (at >= 0 && steps[at].endedAt !== undefined) at -= 1;
+    if (!summarizing || at < 0) return steps;
+    return steps.map((step, i) =>
+      i === at ? { ...step, label: ACTIVITY_LABELS.summarizing } : step,
+    );
+  }, [summarizing, thread.thinkingSteps]);
   // The host of the live chain is not animated in as a message: its chain's
   // steps rise in themselves, and the host changes as each tool call lands.
   // Decided once at mount so the class never toggles mid-life (which would
@@ -192,6 +216,57 @@ export function AssistantMessage({
   // updates — clicks, scrolling — can interrupt it. Settled messages are
   // unaffected (their content never changes, so deferred === current).
   const deferredContent = useDeferredValue(linkedContent);
+
+  // A long answer's summary, added by the backend to this same message once the
+  // answer is done (content stays the full answer). The settled answer shows
+  // it, and "View details" opens the complete answer in the side panel.
+  const summary = message?.additional_kwargs?.answer_summary;
+  const linkedSummary = useMemo(
+    () =>
+      typeof summary === "string" && summary.trim()
+        ? linkifyCitations(summary, citationDocuments)
+        : null,
+    [summary, citationDocuments],
+  );
+  const liveSummaryText = summarizing ? thread.liveSummary : "";
+  const liveLinkedSummary = useMemo(
+    () =>
+      liveSummaryText.trim()
+        ? linkifyCitations(liveSummaryText, citationDocuments)
+        : null,
+    [liveSummaryText, citationDocuments],
+  );
+  // A complex turn's overview, drawn by the backend after the turn and fetched
+  // when View details opens. It goes above the full response in the panel.
+  const hasOverview = message?.additional_kwargs?.overview === true;
+  const hasDetails = !!linkedSummary || hasOverview;
+  // The panel shows the answer as written, less its follow-up questions: they
+  // are already the chips under the answer.
+  const fullLinked = useMemo(
+    () =>
+      hasDetails
+        ? linkifyCitations(
+            stripFollowUpSection(getContentString(content)),
+            citationDocuments,
+          )
+        : "",
+    [hasDetails, content, citationDocuments],
+  );
+  const [FullResponse, { open: detailsOpen, setOpen: setDetailsOpen }] =
+    useArtifact();
+  // Each opening of the panel draws this answer's map afresh.
+  const [openings, setOpenings] = useState(0);
+  const [wasOpen, setWasOpen] = useState(detailsOpen);
+  if (detailsOpen !== wasOpen) {
+    setWasOpen(detailsOpen);
+    if (detailsOpen) setOpenings((count) => count + 1);
+  }
+  const overview = useTurnOverview(
+    thread.currentThreadId,
+    message?.id,
+    hasOverview && detailsOpen,
+  );
+  const showOverview = hasOverview && overview?.status !== "none";
 
   // Only surface the cumulative "Referenced Sources" panel when THIS answer
   // actually cites into it — i.e. its text carries at least one inline `[n]`
@@ -254,6 +329,15 @@ export function AssistantMessage({
   }
 
   const hasAnswer = contentString.length > 0;
+  // While the turn runs, the answer is not shown: the chain's running
+  // "Generating response…" step and its clock stand for it. It appears below
+  // the chain once, when the turn settles (a long answer as its summary), so
+  // the answer slot never shows text that is later replaced.
+  const answerInChain =
+    showLiveThought && hasAnswer && !hasToolCalls && !hasAnthropicToolCalls;
+  // A long answer's summary does show while it is written, where it stays when
+  // the turn settles, under the chain's running "Summarizing response…" step.
+  const summaryWriting = answerInChain && summarizing && !!liveLinkedSummary;
 
   return (
     <div
@@ -273,9 +357,13 @@ export function AssistantMessage({
         <>
           {showLiveThought ? (
             <ThoughtChain
-              steps={thread.thinkingSteps}
+              steps={liveSteps}
               live
               answerStarted={hasAnswer}
+              // The answer is not shown while it is written: the running
+              // "Generating response…" step and its clock stand for it, and
+              // the chain stays open until the turn settles.
+              writing={answerInChain}
               showDetail={!hideToolCalls}
             />
           ) : historicalSteps ? (
@@ -286,22 +374,70 @@ export function AssistantMessage({
             />
           ) : null}
 
-          {hasAnswer && (
+          {hasAnswer && (!answerInChain || summaryWriting) && (
             // The U closes the chain where the answer begins, and pulses
-            // while the agent is still writing it.
+            // beside text written with a tool call while the turn runs.
             <div
               className={cn("relative min-w-0", showLiveThought && "step-in")}
             >
               <span className="sr-only">{APP_NAME}:</span>
               <AgentMark
-                responding={showLiveThought}
+                // Still beside a summary being written: the running step's
+                // bead above is the one live mark.
+                responding={showLiveThought && !summaryWriting}
                 className="absolute -top-0.5 -left-10"
               />
               {/* Render markdown live as tokens stream in, instead of showing
-                  plain text and only formatting once the stream completes. */}
-              <MarkdownText>{deferredContent}</MarkdownText>
+                  plain text and only formatting once the stream completes.
+                  A long answer shows its summary here, as it is written. */}
+              <MarkdownText>
+                {(summaryWriting ? liveLinkedSummary : null) ??
+                  linkedSummary ??
+                  deferredContent}
+              </MarkdownText>
+              {/* With no chain to carry it, the summarizing line goes here. */}
+              {summarizing && !showLiveThought && (
+                <PendingLine label={ACTIVITY_LABELS.summarizing} />
+              )}
             </div>
           )}
+
+          {/* Toolbar row: branch switcher, View details (when the answer has a
+              summary or an overview), thumbs, copy, regenerate, above the credit strap. Only
+              under an answer, or under a finished turn that ended without one
+              (so it can still be regenerated). */}
+          {/* Held back while this turn streams, like the credit strap, so
+              it never rides down under new tokens. */}
+          {!(isLoading && isLastMessage) &&
+            (hasAnswer || !!historicalSteps) && (
+              <div className="-ml-1.5 flex flex-wrap items-center gap-1">
+                <BranchSwitcher
+                  branch={meta?.branch}
+                  branchOptions={meta?.branchOptions}
+                  onSelect={(branch) => thread.setBranch(branch)}
+                  isLoading={isLoading}
+                />
+                {hasDetails && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-expanded={detailsOpen}
+                    onClick={() => setDetailsOpen((open) => !open)}
+                  >
+                    <PanelRightOpen aria-hidden="true" />
+                    View details
+                  </Button>
+                )}
+                {/* Feedback thumbs sit left of copy/refresh */}
+                <MessageFeedback runId={runId} />
+                <CommandBar
+                  content={contentString}
+                  isLoading={isLoading}
+                  isAiMessage={true}
+                  handleRegenerate={() => handleRegenerate(parentCheckpoint)}
+                />
+              </div>
+            )}
 
           {/* Cumulative "Referenced Sources" (append-only, collapsed by
               default), shown only when THIS answer actually cites into the list
@@ -335,30 +471,28 @@ export function AssistantMessage({
             hasNoAIOrToolMessages={hasNoAIOrToolMessages}
           />
 
-          {/* Toolbar row: thumbs up, thumbs down, copy, refresh. Only under an
-              answer, or under a finished turn that ended without one (so it
-              can still be regenerated). */}
-          {/* Held back while this turn streams, like the credit strap, so
-              it never rides down under new tokens. */}
-          {!(isLoading && isLastMessage) &&
-            (hasAnswer || !!historicalSteps) && (
-              <div className="-ml-1.5 flex items-center gap-1">
-                <BranchSwitcher
-                  branch={meta?.branch}
-                  branchOptions={meta?.branchOptions}
-                  onSelect={(branch) => thread.setBranch(branch)}
-                  isLoading={isLoading}
-                />
-                {/* Feedback thumbs sit left of copy/refresh */}
-                <MessageFeedback runId={runId} />
-                <CommandBar
-                  content={contentString}
-                  isLoading={isLoading}
-                  isAiMessage={true}
-                  handleRegenerate={() => handleRegenerate(parentCheckpoint)}
-                />
-              </div>
-            )}
+          {hasDetails && (
+            <FullResponse title={showOverview ? "Details" : "Full response"}>
+              {showOverview && (
+                <>
+                  <div className="border-border mb-6 border-b pb-6">
+                    {overview?.status === "ready" ? (
+                      <TurnOverview
+                        key={openings}
+                        overview={overview.overview}
+                      />
+                    ) : (
+                      <PendingLine label={ACTIVITY_LABELS.overview} />
+                    )}
+                  </div>
+                  <h2 className="mb-3 text-base leading-6 font-semibold">
+                    Full response
+                  </h2>
+                </>
+              )}
+              <MarkdownText>{fullLinked}</MarkdownText>
+            </FullResponse>
+          )}
         </>
       )}
     </div>
@@ -372,20 +506,26 @@ function ThoughtChain({
   steps,
   live = false,
   answerStarted,
+  writing = false,
+  answer,
   showDetail,
 }: {
   steps: ThinkingStep[];
   live?: boolean;
   answerStarted: boolean;
+  // The answer is being written, unseen until the turn settles.
+  writing?: boolean;
+  // Shown under the last step while live.
+  answer?: ReactNode;
   showDetail: boolean;
 }) {
   const thread = useStreamContext();
   const [localExpanded, setLocalExpanded] = useState(false);
   const liveOpen = thread.liveThoughtExpanded ?? !answerStarted;
 
-  // While live, mirror what the user sees, so when the turn settles (the same
-  // instance flips to `live={false}`) the chain stays exactly as it was left
-  // and nothing below it moves.
+  // While live, track how the chain settles: the user's choice, else folded
+  // once there is an answer. The same instance flips to `live={false}` when the
+  // turn settles, and an answer written inside the chain then shows below it.
   useEffect(() => {
     if (live) setLocalExpanded(liveOpen);
   }, [live, liveOpen]);
@@ -394,7 +534,9 @@ function ThoughtChain({
     <TurnChain
       steps={steps}
       live={live}
-      answerStarted={answerStarted}
+      // An answer still being written keeps the chain open and working.
+      answerStarted={answerStarted && !answer && !writing}
+      answer={answer}
       expanded={live ? thread.liveThoughtExpanded : localExpanded}
       onToggle={() =>
         live

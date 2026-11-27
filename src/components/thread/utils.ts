@@ -27,6 +27,16 @@ const FOLLOW_UP_HEADING_RE =
   /^[ \t]{0,3}(?:#{1,6}[ \t]+)?\*{0,2}[ \t]*want to explore further[\s*?:.]*$/i;
 const MD_HEADING_RE = /^#{1,6}\s/;
 const MD_BULLET_RE = /^(?:[-*+]|\d+[.)])\s+(.+)$/;
+const MD_BULLET_MARKER_RE = /^(?:[-*+]|\d+[.)])$/;
+const FOLLOW_UP_WORDS = "want to explore further";
+
+/** A last line that so far spells the start of the follow-up heading ("##",
+ * "## Want to exp"). While it streams it would render as a heading, then vanish
+ * once complete, jolting the answer up at the very end of the turn. */
+function isFollowUpHeadingInProgress(line: string | undefined): boolean {
+  const match = /^[ \t]{0,3}#{1,6}(?:[ \t]+\**[ \t]*(.*))?$/.exec(line ?? "");
+  return !!match && FOLLOW_UP_WORDS.startsWith((match[1] ?? "").toLowerCase());
+}
 
 /** Parse the "Want to explore further?" bullets out of an assistant message. */
 export function extractFollowUps(content: string): string[] {
@@ -314,11 +324,22 @@ export function stripFollowUpSection(content: string): string {
   if (!content) return content;
   const lines = content.split(/\r?\n/);
   const start = lines.findIndex((l) => FOLLOW_UP_HEADING_RE.test(l.trim()));
-  if (start === -1) return content;
+  if (start === -1) {
+    // Hidden from its first characters, not only once the heading is whole.
+    return isFollowUpHeadingInProgress(lines[lines.length - 1])
+      ? lines.slice(0, -1).join("\n").trimEnd()
+      : content;
+  }
   let end = start + 1;
   while (end < lines.length) {
     const line = lines[end].trim();
     if (!line) {
+      end += 1;
+      continue;
+    }
+    // A bare marker ("-", "1.") is a follow-up bullet whose text is still
+    // streaming in: kept, it flashed as an empty bullet, once per question.
+    if (MD_BULLET_MARKER_RE.test(line)) {
       end += 1;
       continue;
     }

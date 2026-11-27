@@ -138,10 +138,18 @@ type StreamContextType = ReturnType<typeof useStream<StateType>> & {
   // activity durations for both live and history turns.
   messageTimes: MessageTimes;
   // Expand/collapse state for the LIVE chain. `null` means automatic (open
-  // while the agent works, folded once the answer starts); a boolean is the
-  // user's explicit choice for the rest of the turn.
+  // while the agent works, its answer included; folded when the turn
+  // settles); a boolean is the user's explicit choice for the rest of the turn.
   liveThoughtExpanded: boolean | null;
   setLiveThoughtExpanded: (expanded: boolean | null) => void;
+  // The answer is done and the backend is writing its summary (the run's last
+  // step, a few seconds with nothing else on screen moving).
+  summarizing: boolean;
+  // The summary so far, as the backend writes it ("" before it starts, and when
+  // the written summary is not kept).
+  liveSummary: string;
+  // The open conversation's id (the URL's threadId), for routes keyed by it.
+  currentThreadId: string | null;
   lastDonePayload: unknown;
   streamingMessageId: string | null;
   stop: () => void;
@@ -538,6 +546,8 @@ export const StreamProvider: React.FC<{ children: ReactNode }> = ({
   const [debugMap, setDebugMap] = useState<Record<string, DebugPayload>>({});
   const [customFollowUps, setCustomFollowUps] = useState<string[]>([]);
   const [thinkingSteps, setThinkingSteps] = useState<ThinkingStep[]>([]);
+  const [summarizing, setSummarizing] = useState(false);
+  const [liveSummary, setLiveSummary] = useState("");
   const [liveThoughtExpanded, setLiveThoughtExpanded] = useState<
     boolean | null
   >(null);
@@ -575,6 +585,8 @@ export const StreamProvider: React.FC<{ children: ReactNode }> = ({
   const resetTurnState = useCallback(() => {
     setCustomFollowUps([]);
     setThinkingSteps([]);
+    setSummarizing(false);
+    setLiveSummary("");
     setLiveThoughtExpanded(null);
     pendingStepsRef.current = [];
     stepClockRef.current = new Map();
@@ -607,6 +619,17 @@ export const StreamProvider: React.FC<{ children: ReactNode }> = ({
     }
 
     // --- Step timeline reducer ---
+
+    if (step === "summarizing") {
+      setSummarizing(true);
+      return;
+    }
+    // The summary as it is written: the text so far each time, then the
+    // checked summary (empty when it is not kept and the full answer shows).
+    if (step === "summary") {
+      setLiveSummary(asString(body.text) ?? "");
+      return;
+    }
 
     if (step === "servicenow_delegating") {
       const labels = ACTIVITY_LABELS.subagents["servicenow-ticket-agent"];
@@ -724,6 +747,8 @@ export const StreamProvider: React.FC<{ children: ReactNode }> = ({
       // buildHistoricalStepsMap below), so nothing needs sealing here.
       pendingStepsRef.current = [];
       setThinkingSteps([]);
+      setSummarizing(false);
+      setLiveSummary("");
 
       void refreshThreads().catch(console.error);
     },
@@ -996,6 +1021,9 @@ export const StreamProvider: React.FC<{ children: ReactNode }> = ({
       messageTimes,
       liveThoughtExpanded,
       setLiveThoughtExpanded,
+      summarizing,
+      liveSummary,
+      currentThreadId: threadId ?? null,
       lastDonePayload,
       streamingMessageId,
       historicalStepsMap,
@@ -1016,6 +1044,9 @@ export const StreamProvider: React.FC<{ children: ReactNode }> = ({
       liveThinkingSteps,
       messageTimes,
       liveThoughtExpanded,
+      summarizing,
+      liveSummary,
+      threadId,
       lastDonePayload,
       streamingMessageId,
       historicalStepsMap,
