@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useId,
   useRef,
@@ -91,21 +92,51 @@ export function SidePanel({ wide }: { wide: boolean | undefined }) {
     setResizing(true);
   };
 
-  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    const start = drag.current;
-    if (!start) return;
-    // The edge is on the panel's left: dragging left widens it.
-    start.last = clamp(start.width + start.x - event.clientX);
-    setChosen(start.last);
-  };
-
-  const onPointerUp = () => {
+  // Every way a drag can end comes here, and only the first one counts.
+  const endDrag = useCallback(() => {
     const start = drag.current;
     if (!start) return;
     drag.current = null;
     setResizing(false);
     remember(start.last);
+  }, []);
+
+  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    const start = drag.current;
+    if (!start) return;
+    // No button held: it was let go where no release reached us.
+    if (event.buttons === 0) return endDrag();
+    // The edge is on the panel's left: dragging left widens it.
+    start.last = clamp(start.width + start.x - event.clientX);
+    setChosen(start.last);
   };
+
+  // The edge only hears the release while it holds the pointer, and the
+  // browser can take the pointer back without one: switching tab or window,
+  // a context menu. So a release anywhere, the window losing focus or the
+  // page being hidden ends the drag too; otherwise the page stays covered,
+  // showing the resize cursor and taking no clicks.
+  useEffect(() => {
+    if (!resizing) return;
+    const ended = () => endDrag();
+    const hidden = () => document.hidden && endDrag();
+    window.addEventListener("pointerup", ended);
+    window.addEventListener("pointercancel", ended);
+    window.addEventListener("blur", ended);
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      window.removeEventListener("pointerup", ended);
+      window.removeEventListener("pointercancel", ended);
+      window.removeEventListener("blur", ended);
+      document.removeEventListener("visibilitychange", hidden);
+    };
+  }, [resizing, endDrag]);
+
+  // The edge goes when the panel closes or the screen narrows; so does a drag.
+  const edgeShown = sideBySide && open;
+  useEffect(() => {
+    if (!edgeShown) endDrag();
+  }, [edgeShown, endDrag]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const step = event.shiftKey ? KEY_STEP_LARGE : KEY_STEP;
@@ -142,7 +173,7 @@ export function SidePanel({ wide }: { wide: boolean | undefined }) {
         className="border-border absolute inset-y-0 left-0 flex flex-col border-l"
         style={measured ? { width } : { width: "100%" }}
       >
-        {sideBySide && open && (
+        {edgeShown && (
           <div
             role="separator"
             aria-orientation="vertical"
@@ -156,8 +187,9 @@ export function SidePanel({ wide }: { wide: boolean | undefined }) {
             className="group/edge absolute inset-y-0 left-0 z-20 w-2 cursor-col-resize touch-none outline-none"
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
-            onPointerUp={onPointerUp}
-            onPointerCancel={onPointerUp}
+            onPointerUp={endDrag}
+            onPointerCancel={endDrag}
+            onLostPointerCapture={endDrag}
             onKeyDown={onKeyDown}
             onDoubleClick={() => {
               setChosen(null);
@@ -195,8 +227,17 @@ export function SidePanel({ wide }: { wide: boolean | undefined }) {
           <ArtifactContent className="px-4 py-3" />
         </div>
       </div>
-      {/* Keeps the resize cursor, and stops text selecting, while dragging. */}
-      {resizing && <div className="fixed inset-0 z-50 cursor-col-resize" />}
+      {/* Keeps the resize cursor, and stops text selecting, while dragging.
+          If the edge never got hold of the pointer, the drag goes on from
+          here while a button is held, and any click ends it. */}
+      {resizing && (
+        <div
+          className="fixed inset-0 z-50 cursor-col-resize"
+          onPointerMove={onPointerMove}
+          onPointerDown={endDrag}
+          onPointerUp={endDrag}
+        />
+      )}
     </div>
   );
 }

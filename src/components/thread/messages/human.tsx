@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ScrollText } from "lucide-react";
 import { getContentString } from "../utils";
 import { cn } from "@/lib/utils";
+import { removal } from "@/lib/replaced-message";
 import { Textarea } from "@/components/ui/textarea";
 import { BranchSwitcher, CommandBar } from "./shared";
 import { MultimodalPreview } from "@/components/thread/MultimodalPreview";
@@ -86,7 +87,8 @@ export function HumanMessage({
           : value,
     };
     thread.submit(
-      { messages: [newMessage] },
+      // The old message's removal goes in with the new one (see removal).
+      { messages: [removal(message.id!), newMessage] },
       {
         checkpoint: parentCheckpoint,
         // streamMode is intentionally omitted (the SDK unions the modes it
@@ -98,9 +100,13 @@ export function HumanMessage({
           const values = meta?.firstSeenState?.values;
           if (!values) return prev;
 
+          // The state the old message was first seen in holds it: leave it out.
           return {
             ...values,
-            messages: [...(values.messages ?? []), newMessage],
+            messages: [
+              ...(values.messages ?? []).filter((m) => m.id !== message.id),
+              newMessage,
+            ],
           };
         },
       },

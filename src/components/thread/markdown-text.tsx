@@ -6,9 +6,24 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeKatex from "rehype-katex";
 import remarkMath from "remark-math";
-import { FC, memo, useState, useEffect, useMemo, ReactNode } from "react";
+import {
+  Children,
+  FC,
+  isValidElement,
+  memo,
+  useState,
+  useEffect,
+  useMemo,
+  ReactElement,
+  ReactNode,
+} from "react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { SyntaxHighlighter } from "@/components/thread/syntax-highlighter";
+import {
+  DataTable,
+  type DataTableCell,
+  type DataTableColumn,
+} from "@/components/thread/data-table";
 
 import { TooltipIconButton } from "@/components/thread/tooltip-icon-button";
 import { cn } from "@/lib/utils";
@@ -16,6 +31,7 @@ import {
   rehypeLocalizeTimestamps,
   formatLocalTimestamp,
 } from "@/lib/localize-timestamps";
+import { rehypeTableCells } from "@/lib/table-cells";
 
 import "katex/dist/katex.min.css";
 
@@ -106,6 +122,112 @@ function textOf(node: ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
   if (Array.isArray(node)) return node.map(textOf).join("");
   return "";
+}
+
+// A table fits the answer's width and never scrolls sideways. Cells wrap
+// between words, and a long id or name (marked data-long by rehypeTableCells)
+// wraps at its separators, so short words keep their column wide enough to
+// stay whole. Under 28rem (the details panel at its narrowest, a phone) any
+// cell may break anywhere.
+function MarkdownTable({ className, ...props }: { className?: string }) {
+  return (
+    <div className="@container my-4 first:mt-0 last:mb-0">
+      <table
+        className={cn(
+          "w-full border-separate border-spacing-0 text-sm leading-5",
+          className,
+        )}
+        {...props}
+      />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Interactive tables (the details panel)
+// ---------------------------------------------------------------------------
+// In the details panel an answer's tables become data tables. react-markdown
+// hands the table override its rendered rows; each cell keeps its rendered
+// content (links, citations, code, local times) and its hast node, which gives
+// the plain text that sorting, filtering and export read.
+
+type HastNode = {
+  type: string;
+  tagName?: string;
+  value?: string;
+  properties?: Record<string, unknown>;
+  children?: HastNode[];
+};
+
+type RenderedElement = ReactElement<{ node?: HastNode; children?: ReactNode }>;
+
+function hastText(node: HastNode | undefined): string {
+  if (!node) return "";
+  if (node.type === "text") return node.value ?? "";
+  return (node.children ?? []).map(hastText).join("");
+}
+
+// The source values of the timestamps a cell holds (see localize-timestamps).
+function hastTimes(node: HastNode | undefined): string[] {
+  if (!node) return [];
+  const own =
+    node.tagName === "time" && typeof node.properties?.dateTime === "string"
+      ? [node.properties.dateTime]
+      : [];
+  return own.concat(...(node.children ?? []).map(hastTimes));
+}
+
+const cellText = (node: HastNode | undefined) =>
+  hastText(node).replace(/\s+/g, " ").trim();
+
+const elementsOf = (nodes: ReactNode) =>
+  Children.toArray(nodes).filter(isValidElement) as RenderedElement[];
+
+function tableModel(
+  children: ReactNode,
+): { columns: DataTableColumn[]; rows: DataTableCell[][] } | null {
+  const sections = elementsOf(children);
+  const head = sections.find((section) => section.type === "thead");
+  const body = sections.find((section) => section.type === "tbody");
+  const headerCells = elementsOf(
+    elementsOf(head?.props.children)[0]?.props.children,
+  );
+  if (headerCells.length === 0) return null;
+
+  const columns = headerCells.map((cell): DataTableColumn => {
+    const align = cell.props.node?.properties?.align;
+    return {
+      text: cellText(cell.props.node),
+      align:
+        align === "left" || align === "center" || align === "right"
+          ? align
+          : undefined,
+    };
+  });
+  const rows = elementsOf(body?.props.children).map((row) => {
+    const cells = elementsOf(row.props.children).map((cell): DataTableCell => {
+      const times = hastTimes(cell.props.node);
+      return {
+        text: cellText(cell.props.node),
+        dateTime: times.length === 1 ? times[0] : undefined,
+        content: cell.props.children,
+      };
+    });
+    // A GFM row is as wide as its header; keep it so whatever the source.
+    return columns.map((_, c) => cells[c] ?? { text: "", content: null });
+  });
+  return { columns, rows };
+}
+
+function InteractiveTable(props: { children?: ReactNode; className?: string }) {
+  const model = useMemo(() => tableModel(props.children), [props.children]);
+  if (!model) return <MarkdownTable {...props} />;
+  return (
+    <DataTable
+      columns={model.columns}
+      rows={model.rows}
+    />
+  );
 }
 
 // Headings inside an answer sit one small step above the body text: a chat
@@ -251,22 +373,11 @@ const defaultComponents: any = {
       {...props}
     />
   ),
-  // Wide tables scroll inside the answer instead of widening the whole thread.
-  table: ({ className, ...props }: { className?: string }) => (
-    <div className="my-4 scrollbar-thin overflow-x-auto first:mt-0 last:mb-0">
-      <table
-        className={cn(
-          "w-full border-separate border-spacing-0 text-sm leading-5",
-          className,
-        )}
-        {...props}
-      />
-    </div>
-  ),
+  table: MarkdownTable,
   th: ({ className, ...props }: { className?: string }) => (
     <th
       className={cn(
-        "bg-muted border-y border-l px-3 py-1.5 text-left text-[13px] font-medium first:rounded-tl-[2px] last:rounded-tr-[14px] last:border-r [&[align=center]]:text-center [&[align=right]]:text-right",
+        "bg-muted border-y border-l px-3 py-1.5 text-left text-[13px] font-medium [overflow-wrap:break-word] first:rounded-tl-[2px] last:rounded-tr-[14px] last:border-r data-long:[overflow-wrap:anywhere] @max-md:[overflow-wrap:anywhere] [&[align=center]]:text-center [&[align=right]]:text-right",
         className,
       )}
       {...props}
@@ -275,7 +386,7 @@ const defaultComponents: any = {
   td: ({ className, ...props }: { className?: string }) => (
     <td
       className={cn(
-        "border-b border-l px-3 py-1.5 text-left align-top tabular-nums last:border-r [&[align=center]]:text-center [&[align=right]]:text-right",
+        "border-b border-l px-3 py-1.5 text-left align-top [overflow-wrap:break-word] tabular-nums last:border-r data-long:[overflow-wrap:anywhere] @max-md:[overflow-wrap:anywhere] [&[align=center]]:text-center [&[align=right]]:text-right",
         className,
       )}
       {...props}
@@ -347,8 +458,22 @@ const defaultComponents: any = {
   },
 };
 
-const MarkdownTextImpl: FC<{ children: string }> = ({ children }) => {
+// The details panel's components: the same, except tables are data tables.
+const interactiveComponents: any = {
+  ...defaultComponents,
+  table: InteractiveTable,
+};
+
+const MarkdownTextImpl: FC<{
+  children: string;
+  // Tables become sortable, filterable data tables (the details panel). Only
+  // for a settled answer: a streaming table would re-sort as rows arrive.
+  interactiveTables?: boolean;
+}> = ({ children, interactiveTables = false }) => {
   const blocks = useMemo(() => splitMarkdownBlocks(children), [children]);
+  const components = interactiveTables
+    ? interactiveComponents
+    : defaultComponents;
   return (
     <div className="markdown-content text-[15px] leading-6 font-light">
       {blocks.map((block, i) => (
@@ -357,6 +482,7 @@ const MarkdownTextImpl: FC<{ children: string }> = ({ children }) => {
         <MarkdownBlock
           key={i}
           content={block}
+          components={components}
         />
       ))}
     </div>
@@ -382,20 +508,28 @@ export const MarkdownText = memo(MarkdownTextImpl);
 // actually contain math — most blocks have no `$` and skip that cost entirely.
 const BASE_REMARK_PLUGINS = [remarkGfm];
 const MATH_REMARK_PLUGINS = [remarkGfm, remarkMath];
-const BASE_REHYPE_PLUGINS = [rehypeLocalizeTimestamps];
-const MATH_REHYPE_PLUGINS = [rehypeKatex, rehypeLocalizeTimestamps];
+// rehypeTableCells runs after the timestamps are wrapped, so it never splits one.
+const BASE_REHYPE_PLUGINS = [rehypeLocalizeTimestamps, rehypeTableCells];
+const MATH_REHYPE_PLUGINS = [
+  rehypeKatex,
+  rehypeLocalizeTimestamps,
+  rehypeTableCells,
+];
 
 const MarkdownBlock = memo(function MarkdownBlock({
   content,
+  components,
 }: {
   content: string;
+  // One of the two hoisted component maps, so the memo holds.
+  components: typeof defaultComponents;
 }) {
   const hasMath = content.includes("$");
   return (
     <ReactMarkdown
       remarkPlugins={hasMath ? MATH_REMARK_PLUGINS : BASE_REMARK_PLUGINS}
       rehypePlugins={hasMath ? MATH_REHYPE_PLUGINS : BASE_REHYPE_PLUGINS}
-      components={defaultComponents}
+      components={components}
     >
       {content}
     </ReactMarkdown>

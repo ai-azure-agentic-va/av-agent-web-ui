@@ -1,6 +1,6 @@
 import { useStreamContext, ThinkingStep } from "@/providers/Stream";
 import { useClientConfig } from "@/providers/ClientConfig";
-import { Checkpoint, Message } from "@langchain/langgraph-sdk";
+import { Message } from "@langchain/langgraph-sdk";
 import {
   getContentString,
   stripFollowUpSection,
@@ -32,6 +32,7 @@ import { ACTIVITY_LABELS } from "@/lib/activity-labels";
 import { PendingLine, TurnChain, TURN_GUTTER } from "../turn-chain";
 import { TurnOverview } from "../turn-overview";
 import { useTurnOverview } from "@/lib/turn-overview";
+import { hasMarkdownTable } from "@/lib/data-table";
 import { AgentMark } from "../speaker";
 import { cn } from "@/lib/utils";
 import { APP_NAME } from "@/lib/app-config";
@@ -102,7 +103,7 @@ export function AssistantMessage({
 }: {
   message: Message | undefined;
   isLoading: boolean;
-  handleRegenerate: (parentCheckpoint: Checkpoint | null | undefined) => void;
+  handleRegenerate: (replacedId: string | undefined) => void;
 }) {
   // Stable identity for the message content so the memos below don't re-run
   // every render (the `?? []` fallback would otherwise be a fresh array each time).
@@ -126,8 +127,6 @@ export function AssistantMessage({
   const hasNoAIOrToolMessages = thread.hasNoAIOrToolMessages;
   const meta = message ? thread.getMessagesMetadata(message) : undefined;
   const threadInterrupt = thread.interrupt;
-
-  const parentCheckpoint = meta?.firstSeenState?.parent_checkpoint;
 
   const hasToolCalls =
     !!message &&
@@ -170,7 +169,9 @@ export function AssistantMessage({
     thread.thinkingSteps.length > 0;
   // The answer is in and its summary is being written: the run's last seconds.
   const summarizing =
-    thread.summarizing && thread.isLoading && message?.id === thread.liveHostAiId;
+    thread.summarizing &&
+    thread.isLoading &&
+    message?.id === thread.liveHostAiId;
   // Then the running step says so ("Summarizing response…"), its clock
   // running on: one bead and one label, never a second bead under it.
   const liveSteps = useMemo(() => {
@@ -239,7 +240,15 @@ export function AssistantMessage({
   // A complex turn's overview, drawn by the backend after the turn and fetched
   // when View details opens. It goes above the full response in the panel.
   const hasOverview = message?.additional_kwargs?.overview === true;
-  const hasDetails = !!linkedSummary || hasOverview;
+  // An answer's tables open in the panel as data tables (sort, filter, copy,
+  // CSV), so an answer with one gets View details too. Looked for once the
+  // answer is in, not on every streamed token: View details waits for it.
+  const streaming = isLoading && isLastMessage;
+  const hasTable = useMemo(
+    () => !streaming && hasMarkdownTable(contentString),
+    [streaming, contentString],
+  );
+  const hasDetails = !!linkedSummary || hasOverview || hasTable;
   // The panel shows the answer as written, less its follow-up questions: they
   // are already the chips under the answer.
   const fullLinked = useMemo(
@@ -434,7 +443,7 @@ export function AssistantMessage({
                   content={contentString}
                   isLoading={isLoading}
                   isAiMessage={true}
-                  handleRegenerate={() => handleRegenerate(parentCheckpoint)}
+                  handleRegenerate={() => handleRegenerate(message?.id)}
                 />
               </div>
             )}
@@ -490,7 +499,7 @@ export function AssistantMessage({
                   </h2>
                 </>
               )}
-              <MarkdownText>{fullLinked}</MarkdownText>
+              <MarkdownText interactiveTables>{fullLinked}</MarkdownText>
             </FullResponse>
           )}
         </>

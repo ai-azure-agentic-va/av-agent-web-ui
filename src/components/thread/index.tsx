@@ -21,7 +21,7 @@ import {
   normalizeFollowUpForSubmit,
 } from "./utils";
 import { Button } from "../ui/button";
-import { Checkpoint, Message } from "@langchain/langgraph-sdk";
+import { Message } from "@langchain/langgraph-sdk";
 import { AssistantMessage, AssistantMessageLoading } from "./messages/ai";
 import { HumanMessage } from "./messages/human";
 import {
@@ -59,6 +59,7 @@ import {
   TooltipTrigger,
 } from "../ui/tooltip";
 import { useArtifactOpen } from "./artifact";
+import { removal, without } from "@/lib/replaced-message";
 import { SidePanel } from "./side-panel";
 import { LiveClockContext, TURN_GUTTER } from "./turn-chain";
 import {
@@ -373,7 +374,7 @@ const AssistantTurn = memo(function AssistantTurn({
   message: Message;
   isLoading: boolean;
   isStreamingLast: boolean;
-  handleRegenerate: (parentCheckpoint: Checkpoint | null | undefined) => void;
+  handleRegenerate: (replacedId: string | undefined) => void;
   onFollowUpClick: (question: string) => void;
 }) {
   // Per-message follow-up chips, parsed from this answer's own content (works
@@ -669,16 +670,22 @@ export function Thread() {
     [handleSubmit],
   );
 
-  const handleRegenerate = useCallback(
-    (parentCheckpoint: Checkpoint | null | undefined) => {
-      const stream = streamRef.current;
-      if (stream.isLoading) return;
-      stream.submit(undefined, {
-        checkpoint: parentCheckpoint,
-      });
-    },
-    [],
-  );
+  // Regenerate in place: a run on the thread's head whose input removes the answer,
+  // so the model writes it again after the turn's last tool result. The thread
+  // stays one line (no branch), which keeps the removal on every later read.
+  const handleRegenerate = useCallback((replacedId: string | undefined) => {
+    const stream = streamRef.current;
+    if (stream.isLoading || !replacedId) return;
+    stream.submit(
+      { messages: [removal(replacedId)] },
+      {
+        optimisticValues: (prev) => ({
+          ...prev,
+          messages: without(prev.messages, replacedId),
+        }),
+      },
+    );
+  }, []);
 
   const chatStarted = !!threadId || !!messages.length;
   const hasNoAIOrToolMessages = stream.hasNoAIOrToolMessages;

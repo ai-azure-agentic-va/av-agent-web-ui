@@ -44,6 +44,10 @@ function setUp(wide: boolean) {
   return { panel };
 }
 
+// What covers the page while the edge is dragged.
+const cover = () =>
+  document.querySelector<HTMLElement>(".fixed.inset-0.cursor-col-resize");
+
 const toggle = () =>
   act(() => fireEvent.click(screen.getByRole("button", { name: "Toggle" })));
 
@@ -92,9 +96,71 @@ describe("the details panel", () => {
     edge.setPointerCapture = () => {};
 
     fireEvent.pointerDown(edge, { button: 0, clientX: 900, pointerId: 1 });
-    fireEvent.pointerMove(edge, { clientX: 800, pointerId: 1 });
+    fireEvent.pointerMove(edge, { clientX: 800, pointerId: 1, buttons: 1 });
     expect(panel().style.width).toBe("700px");
+    expect(cover()).not.toBeNull();
     fireEvent.pointerUp(edge, { pointerId: 1 });
+    expect(window.localStorage.getItem("ivy:details-panel-width")).toBe("700");
+    expect(cover()).toBeNull();
+  });
+
+  // The page is covered while the edge is dragged. However the drag ends, the
+  // cover goes, so the page never stays stuck showing the resize cursor.
+  it.each([
+    [
+      "the edge loses the pointer with no release",
+      (edge: HTMLElement) =>
+        fireEvent.lostPointerCapture(edge, { pointerId: 1 }),
+    ],
+    [
+      "the button is let go somewhere else",
+      () => fireEvent.pointerUp(document.body, { pointerId: 1 }),
+    ],
+    [
+      "the pointer moves with no button held",
+      () => fireEvent.pointerMove(cover()!, { clientX: 700, buttons: 0 }),
+    ],
+    ["the window loses focus", () => fireEvent.blur(window)],
+    [
+      "the page is hidden",
+      () => {
+        Object.defineProperty(document, "hidden", {
+          configurable: true,
+          get: () => true,
+        });
+        fireEvent(document, new Event("visibilitychange"));
+      },
+    ],
+    ["the panel closes", () => toggle()],
+  ])("ends a drag when %s", (_, end) => {
+    setUp(true);
+    toggle();
+    const edge = screen.getByRole("separator");
+    edge.setPointerCapture = () => {};
+
+    fireEvent.pointerDown(edge, { button: 0, clientX: 900, pointerId: 1 });
+    fireEvent.pointerMove(edge, { clientX: 850, pointerId: 1, buttons: 1 });
+    expect(cover()).not.toBeNull();
+    act(() => {
+      end(edge);
+    });
+    expect(cover()).toBeNull();
+    expect(window.localStorage.getItem("ivy:details-panel-width")).toBe("650");
+    // @ts-expect-error -- the stub set above
+    delete document.hidden;
+  });
+
+  it("keeps a drag going on the cover while the button is held", () => {
+    const { panel } = setUp(true);
+    toggle();
+    const edge = screen.getByRole("separator");
+    edge.setPointerCapture = () => {};
+
+    fireEvent.pointerDown(edge, { button: 0, clientX: 900, pointerId: 1 });
+    fireEvent.pointerMove(cover()!, { clientX: 800, buttons: 1 });
+    expect(panel().style.width).toBe("700px");
+    fireEvent.pointerUp(cover()!);
+    expect(cover()).toBeNull();
     expect(window.localStorage.getItem("ivy:details-panel-width")).toBe("700");
   });
 

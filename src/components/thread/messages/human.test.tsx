@@ -72,11 +72,16 @@ describe("a question sent with a skill", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Submit" }));
 
-    const [values] = submit.mock.lastCall!;
-    expect(values.messages[0].content).toEqual([
+    const [values, options] = submit.mock.lastCall!;
+    expect(values.messages.at(-1).content).toEqual([
       { type: "text", text: "Write up where INC0009999 stands" },
       skillContentBlock(skill),
     ]);
+    // The edited message replaces this one in the thread, not beside it: its
+    // removal goes in with the new message.
+    expect(values.messages[0]).toEqual({ type: "remove", id: "m-1", content: "" });
+    expect(values.messages).toHaveLength(2);
+    expect(options.config).toBeUndefined();
   });
 });
 
@@ -129,7 +134,7 @@ describe("a question sent with several skills and a Markdown file", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Submit" }));
 
-    expect(submit.mock.lastCall![0].messages[0].content).toEqual([
+    expect(submit.mock.lastCall![0].messages.at(-1).content).toEqual([
       { type: "text", text: "Write up where INC0009999 stands" },
       skillContentBlock(skill),
       skillContentBlock(triage),
@@ -154,7 +159,7 @@ describe("a question without a skill", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Submit" }));
 
-    expect(submit.mock.lastCall![0].messages[0].content).toBe(
+    expect(submit.mock.lastCall![0].messages.at(-1).content).toBe(
       "Who approved CHG0000032?",
     );
   });

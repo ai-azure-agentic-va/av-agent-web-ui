@@ -1,10 +1,4 @@
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { Message } from "@langchain/langgraph-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ThinkingStep } from "@/providers/Stream";
@@ -193,6 +187,60 @@ describe("an answer without a summary", () => {
   );
 });
 
+describe("an answer with a table", () => {
+  const TABLE_ANSWER = [
+    "Three pipelines failed overnight [1].",
+    "",
+    "| Pipeline | Failures |",
+    "| --- | ---: |",
+    "| nightly_load | 3 |",
+    "| hourly_sync | 12 |",
+    "| backfill | 1 |",
+  ].join("\n");
+  const tableAnswer = () => ({ ...answer(), content: TABLE_ANSWER }) as Message;
+
+  it("opens View details on the table as a data table, the chat's own unchanged", () => {
+    const message = tableAnswer();
+    setStream(message, false);
+    render(<Chat message={message} />);
+    const conversation = screen.getByTestId("conversation");
+
+    // The chat shows the answer's own table, with nothing to press in it.
+    expect(within(conversation).getByRole("table")).toBeTruthy();
+    expect(
+      within(conversation).queryByRole("button", { name: "Failures" }),
+    ).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "View details" }));
+    expect(
+      within(screen.getByTestId("panel-title")).getByText("Full response"),
+    ).toBeTruthy();
+    const panel = screen.getByTestId("panel");
+    fireEvent.click(within(panel).getByRole("button", { name: "Failures" }));
+    const pipelines = within(panel)
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => row.querySelector("td")?.textContent);
+    expect(pipelines).toEqual(["backfill", "nightly_load", "hourly_sync"]);
+  });
+
+  it("gets no View details until the turn settles", () => {
+    const message = tableAnswer();
+    setStream(message, true);
+    const { rerender } = render(
+      <Chat
+        message={message}
+        live
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "View details" })).toBeNull();
+
+    setStream(message, false);
+    rerender(<Chat message={message} />);
+    expect(screen.getByRole("button", { name: "View details" })).toBeTruthy();
+  });
+});
+
 describe("a live answer", () => {
   // Hiding tool details (HIDE_TOOL_CALLS) never hides the answer.
   it.each([
@@ -261,7 +309,12 @@ describe("a finished answer whose summary is being written", () => {
   it("says so on the running step, one bead, until the turn settles", () => {
     const message = answer();
     setStream(message, true, true);
-    const { rerender } = render(<Chat message={message} live />);
+    const { rerender } = render(
+      <Chat
+        message={message}
+        live
+      />,
+    );
     // The running step's own label, not a second line under it.
     const steps = within(screen.getByRole("list"));
     expect(steps.getByText(ACTIVITY_LABELS.summarizing)).toBeTruthy();
@@ -269,7 +322,12 @@ describe("a finished answer whose summary is being written", () => {
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
 
     setStream(message, true, false);
-    rerender(<Chat message={message} live />);
+    rerender(
+      <Chat
+        message={message}
+        live
+      />,
+    );
     expect(
       within(screen.getByRole("list")).queryByText(ACTIVITY_LABELS.summarizing),
     ).toBeNull();
@@ -283,17 +341,29 @@ describe("a summary being written", () => {
   it("shows as it is written, under the running step, where it stays", () => {
     const message = answer();
     setStream(message, true, true, "The nightly load failed once");
-    const { rerender } = render(<Chat message={message} live />);
+    const { rerender } = render(
+      <Chat
+        message={message}
+        live
+      />,
+    );
     const conversation = screen.getByTestId("conversation");
     expect(
       within(screen.getByRole("list")).getByText(ACTIVITY_LABELS.summarizing),
     ).toBeTruthy();
-    expect(within(conversation).getByText(/The nightly load failed once/)).toBeTruthy();
+    expect(
+      within(conversation).getByText(/The nightly load failed once/),
+    ).toBeTruthy();
     // The full answer is still not shown.
     expect(within(conversation).queryByText(/went read-only/)).toBeNull();
 
     setStream(message, true, true, SUMMARY);
-    rerender(<Chat message={message} live />);
+    rerender(
+      <Chat
+        message={message}
+        live
+      />,
+    );
     // Its citations link as the settled summary's do.
     expect(
       within(conversation)
@@ -303,7 +373,12 @@ describe("a summary being written", () => {
 
     // Not kept: the slot goes, and the full answer shows when the turn settles.
     setStream(message, true, true, "");
-    rerender(<Chat message={message} live />);
+    rerender(
+      <Chat
+        message={message}
+        live
+      />,
+    );
     expect(within(conversation).queryByText(/its retry succeeded/)).toBeNull();
     expect(within(conversation).queryByText(/went read-only/)).toBeNull();
   });
@@ -311,7 +386,12 @@ describe("a summary being written", () => {
   it("is not shown before the summarizing step", () => {
     const message = answer();
     setStream(message, true, false, "Stale text");
-    render(<Chat message={message} live />);
+    render(
+      <Chat
+        message={message}
+        live
+      />,
+    );
     expect(screen.queryByText("Stale text")).toBeNull();
   });
 });
@@ -395,8 +475,12 @@ describe("an answer with an overview", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(within(panel).queryByText(ACTIVITY_LABELS.overview)).toBeNull();
     const diagram = within(panel).getByRole("figure");
-    expect(within(diagram).getAllByText("pl_nightly_load").length).toBeGreaterThan(0);
-    expect(within(diagram).getAllByText(/Stopped at the copy step/).length).toBeGreaterThan(0);
+    expect(
+      within(diagram).getAllByText("pl_nightly_load").length,
+    ).toBeGreaterThan(0);
+    expect(
+      within(diagram).getAllByText(/Stopped at the copy step/).length,
+    ).toBeGreaterThan(0);
     const full = within(panel).getByRole("heading", { name: "Full response" });
     expect(
       diagram.compareDocumentPosition(full) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -412,7 +496,9 @@ describe("an answer with an overview", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const again = within(panel).getByRole("figure");
     expect(again).not.toBe(diagram);
-    expect(within(again).getAllByText("pl_nightly_load").length).toBeGreaterThan(0);
+    expect(
+      within(again).getAllByText("pl_nightly_load").length,
+    ).toBeGreaterThan(0);
   });
 
   it("shows only the full response when there is none to show", async () => {
@@ -429,7 +515,9 @@ describe("an answer with an overview", () => {
       within(screen.getByTestId("panel-title")).getByText("Full response"),
     ).toBeTruthy();
     expect(within(panel).queryByText(ACTIVITY_LABELS.overview)).toBeNull();
-    expect(within(panel).queryByRole("heading", { name: "Full response" })).toBeNull();
+    expect(
+      within(panel).queryByRole("heading", { name: "Full response" }),
+    ).toBeNull();
     expect(within(panel).getByText(/went read-only/)).toBeTruthy();
   });
 
@@ -459,5 +547,24 @@ describe("an answer with an overview", () => {
       await vi.advanceTimersByTimeAsync(10_000);
     });
     expect(fetchMock.mock.calls.length).toBe(calls);
+  });
+});
+
+describe("regenerating an answer", () => {
+  it("hands over the answer it replaces", () => {
+    const message = answer({ answer_summary: SUMMARY });
+    setStream(message, false);
+    const regenerate = vi.fn();
+    render(
+      <ArtifactProvider>
+        <AssistantMessage
+          message={message}
+          isLoading={false}
+          handleRegenerate={regenerate}
+        />
+      </ArtifactProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
+    expect(regenerate).toHaveBeenCalledWith(message.id);
   });
 });
