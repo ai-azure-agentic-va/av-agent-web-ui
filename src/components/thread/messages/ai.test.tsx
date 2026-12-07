@@ -286,6 +286,49 @@ describe("a live answer", () => {
   );
 });
 
+describe("a line written beside a tool call", () => {
+  const NARRATION = "Next, correlate with ADF.";
+  const step = {
+    id: "a-0",
+    type: "ai",
+    content: [
+      { type: "text", text: NARRATION },
+      { type: "tool_use", id: "call-1", name: "task", input: {} },
+    ],
+    tool_calls: [{ id: "call-1", name: "task", args: {} }],
+  } as Message;
+
+  it("shows beside the live chain while its call runs", () => {
+    setStream(step, true);
+    render(
+      <Chat
+        message={step}
+        live
+      />,
+    );
+    expect(screen.getByText(NARRATION)).toBeTruthy();
+  });
+
+  // The chain and the answer now live on the turn's last AI message (a-1).
+  it.each([
+    ["the turn is still running", true],
+    ["the turn has settled", false],
+  ])(
+    "is no message of its own once a later step hosts the chain and %s",
+    (_, live) => {
+      setStream(answer({ answer_summary: SUMMARY }), live);
+      render(
+        <Chat
+          message={step}
+          live={live}
+        />,
+      );
+      expect(screen.queryByText(NARRATION)).toBeNull();
+      expect(screen.getByTestId("conversation").textContent).toBe("");
+    },
+  );
+});
+
 describe("the full response panel", () => {
   it("closes when its answer goes away", () => {
     const message = answer({ answer_summary: SUMMARY });

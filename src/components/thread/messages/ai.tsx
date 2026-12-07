@@ -324,9 +324,12 @@ export function AssistantMessage({
   if (isToolResult && !interruptVisible) {
     return null;
   }
+  // An AI message that calls a tool is a step too, whatever text it carries:
+  // Claude often writes a line beside the call ("Next, correlate with ADF."),
+  // which is not the answer. Once the message no longer hosts the chain (the
+  // live turn's last AI message, or a settled turn's answer), it renders nothing.
   if (
     !isToolResult &&
-    contentString.length === 0 &&
     (hasToolCalls || hasAnthropicToolCalls) &&
     !debug &&
     !interruptVisible &&
