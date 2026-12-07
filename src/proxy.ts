@@ -10,8 +10,12 @@ export async function proxy(req: NextRequest) {
 
   const token = req.cookies.get(SESSION_COOKIE)?.value;
   const user = token ? await verifySessionEdge(token) : null;
+  // A sign-in lasts 24 hours (sessionExpiresAt, set at login). The cookie
+  // expires then too; this holds the line for a cookie kept past that.
+  const ended =
+    !!user?.sessionExpiresAt && Date.now() >= Number(user.sessionExpiresAt);
 
-  if (!user) {
+  if (!user || ended) {
     return NextResponse.redirect(new URL("/api/auth/login", req.url));
   }
 

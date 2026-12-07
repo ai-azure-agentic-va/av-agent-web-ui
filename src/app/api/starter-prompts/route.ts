@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
-import { verifySession, SESSION_COOKIE } from "@/lib/msal-auth";
+import { getBackendAccessToken } from "@/lib/backend-token";
 
 export const runtime = "nodejs";
 
@@ -22,13 +21,9 @@ async function getAccessToken(): Promise<string | null> {
   if (process.env.DISABLE_AUTH === "true") {
     return BACKEND_DEV_BEARER_TOKEN || "local-mock-token";
   }
-  const cookieStore = await cookies();
-  const raw = cookieStore.get(SESSION_COOKIE)?.value;
-  if (!raw) return null;
-  const session = verifySession(raw);
-  if (!session?.accessToken) return null;
-  if (session.expiresAt && Date.now() > Number(session.expiresAt)) return null;
-  return session.accessToken;
+  // Renewed with the refresh token when it is about to expire (the access token
+  // lasts about an hour, the sign-in 24 hours).
+  return getBackendAccessToken();
 }
 
 export async function GET() {

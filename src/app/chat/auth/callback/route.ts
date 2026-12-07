@@ -4,10 +4,13 @@ import {
   handleOAuthCallback,
   checkGroupMembership,
   signSession,
+  REFRESH_COOKIE,
   SESSION_COOKIE,
   STATE_COOKIE,
   SESSION_MAX_AGE,
 } from "@/lib/msal-auth";
+import { sessionCookieOptions } from "@/lib/backend-token";
+import { sealRefreshToken } from "@/lib/refresh-token";
 import { logger } from "@/lib/logger";
 
 export async function GET(req: NextRequest) {
@@ -63,18 +66,26 @@ export async function GET(req: NextRequest) {
     email: user.email,
     accessToken: user.accessToken,
     expiresAt: user.expiresAt,
+    // When the sign-in ends; the access token is renewed until then.
+    sessionExpiresAt: Date.now() + SESSION_MAX_AGE * 1000,
   };
   const sessionToken = signSession(sessionPayload);
   logger.debug(
     `[auth] session cookie size: ${sessionToken.length} bytes (resolved ${user.groups.length} groups, not stored in cookie)`,
   );
-  response.cookies.set(SESSION_COOKIE, sessionToken, {
-    httpOnly: true,
-    maxAge: SESSION_MAX_AGE,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-  });
+  const options = sessionCookieOptions(SESSION_MAX_AGE);
+  response.cookies.set(SESSION_COOKIE, sessionToken, options);
+  if (user.refreshToken) {
+    response.cookies.set(
+      REFRESH_COOKIE,
+      sealRefreshToken(user.refreshToken, process.env.AUTH_SECRET!),
+      options,
+    );
+  } else {
+    logger.warn(
+      "[auth] no refresh token: the session ends when its access token does",
+    );
+  }
 
   return response;
 }

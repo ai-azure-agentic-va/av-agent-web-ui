@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { cookies } from "next/headers";
-import { verifySession, SESSION_COOKIE } from "@/lib/msal-auth";
+import { getBackendAccessToken } from "@/lib/backend-token";
 
 export const runtime = "nodejs";
 
@@ -20,8 +19,7 @@ const BACKEND_DEV_BEARER_TOKEN =
 
 // Group IDs injected as x-dev-groups in dev-auth-bypass mode so the backend's
 // _dev_principal() can resolve the correct tenant → search index mapping.
-const BACKEND_DEV_GROUP_IDS =
-  process.env.BACKEND_DEV_GROUP_IDS ?? "";
+const BACKEND_DEV_GROUP_IDS = process.env.BACKEND_DEV_GROUP_IDS ?? "";
 
 function getCorsHeaders() {
   return {
@@ -35,13 +33,9 @@ async function getAccessToken(): Promise<string | null> {
   if (process.env.DISABLE_AUTH === "true") {
     return BACKEND_DEV_BEARER_TOKEN || "local-mock-token";
   }
-  const cookieStore = await cookies();
-  const raw = cookieStore.get(SESSION_COOKIE)?.value;
-  if (!raw) return null;
-  const session = verifySession(raw);
-  if (!session?.accessToken) return null;
-  if (session.expiresAt && Date.now() > Number(session.expiresAt)) return null;
-  return session.accessToken;
+  // Renewed with the refresh token when it is about to expire (the access token
+  // lasts about an hour, the sign-in 24 hours).
+  return getBackendAccessToken();
 }
 
 async function handleRequest(
@@ -51,7 +45,7 @@ async function handleRequest(
   if (!BACKEND_API_URL) {
     return NextResponse.json(
       { error: "PARENT_AGENT_API_URL is not configured." },
-      { status: 500 }
+      { status: 500 },
     );
   }
 
@@ -60,7 +54,7 @@ async function handleRequest(
   if (!accessToken && process.env.DISABLE_AUTH !== "true") {
     return NextResponse.json(
       { error: "Session expired. Please log in again." },
-      { status: 401 }
+      { status: 401 },
     );
   }
 
@@ -101,7 +95,9 @@ async function handleRequest(
     const backendUrl = BACKEND_API_URL.replace(/\/$/, "");
     const res = await fetch(`${backendUrl}/${path}${qs}`, options);
 
-    const isEventStream = res.headers.get("content-type")?.includes("text/event-stream");
+    const isEventStream = res.headers
+      .get("content-type")
+      ?.includes("text/event-stream");
 
     const responseHeaders = new Headers(res.headers);
     // fetch/undici has already decoded the upstream body (gzip/br), so the
@@ -112,7 +108,10 @@ async function handleRequest(
     responseHeaders.delete("Content-Length");
     responseHeaders.delete("Transfer-Encoding");
     responseHeaders.set("Access-Control-Allow-Origin", "*");
-    responseHeaders.set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+    responseHeaders.set(
+      "Access-Control-Allow-Methods",
+      "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+    );
     responseHeaders.set("Access-Control-Allow-Headers", "*");
 
     if (isEventStream) {

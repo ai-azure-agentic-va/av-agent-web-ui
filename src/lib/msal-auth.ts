@@ -7,10 +7,16 @@ import {
 import { cookies } from "next/headers";
 import crypto from "crypto";
 import { logger } from "@/lib/logger";
+import { refreshTokenFromCache } from "@/lib/refresh-token";
 
 const SESSION_COOKIE = "app_session";
+// The Entra refresh token, sealed (src/lib/refresh-token.ts). Its own cookie:
+// the session cookie, with the access token in it, is near the ~4KB limit.
+const REFRESH_COOKIE = "app_refresh";
 const STATE_COOKIE = "oauth_state";
-const SESSION_MAX_AGE = 28800; // 8 hours
+// A sign-in lasts 24 hours. Entra access tokens last about an hour, so the
+// backend calls renew them with the refresh token (src/lib/backend-token.ts).
+const SESSION_MAX_AGE = 86400;
 
 // A user's group membership entry. `id` is the Entra group object ID; `name`
 // is the display name (only available when resolved via Graph — the token's
@@ -101,6 +107,7 @@ export async function handleOAuthCallback(
   groups: UserGroup[];
   accessToken: string;
   expiresAt: number;
+  refreshToken: string | null;
 } | null> {
   if (returnedState !== storedState) return null;
   try {
@@ -190,8 +197,38 @@ export async function handleOAuthCallback(
       groups,
       accessToken: result.accessToken,
       expiresAt: result.expiresOn?.getTime() ?? Date.now() + 3600_000,
+      refreshToken: refreshTokenFromCache(app.getTokenCache().serialize()),
     };
   } catch {
+    return null;
+  }
+}
+
+/**
+ * A new access token for the backend from the sign-in's refresh token, with the
+ * refresh token Entra hands back (it may rotate it). Null when Entra refuses it
+ * (revoked, expired, or a policy wants the user to sign in again).
+ */
+export async function redeemRefreshToken(refreshToken: string): Promise<{
+  accessToken: string;
+  expiresAt: number;
+  refreshToken: string;
+} | null> {
+  try {
+    const app = getMsalApp();
+    const result = await app.acquireTokenByRefreshToken({
+      refreshToken,
+      scopes: getScopes(),
+    });
+    if (!result?.accessToken) return null;
+    return {
+      accessToken: result.accessToken,
+      expiresAt: result.expiresOn?.getTime() ?? Date.now() + 3600_000,
+      refreshToken:
+        refreshTokenFromCache(app.getTokenCache().serialize()) ?? refreshToken,
+    };
+  } catch (err) {
+    logger.warn("[auth] refresh token not redeemed:", (err as Error).name);
     return null;
   }
 }
@@ -372,4 +409,4 @@ export function checkGroupMembership(userGroups: UserGroup[]): {
   return { allowed };
 }
 
-export { SESSION_COOKIE, STATE_COOKIE, SESSION_MAX_AGE };
+export { SESSION_COOKIE, REFRESH_COOKIE, STATE_COOKIE, SESSION_MAX_AGE };
